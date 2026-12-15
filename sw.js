@@ -1,6 +1,6 @@
 // Service worker : l'appli fonctionne hors ligne.
 // Pour forcer la mise à jour chez tout le monde après une modification, change le numéro de version ci-dessous.
-var CACHE = 'planner-v1';
+var CACHE = 'planner-v2';
 var ASSETS = [
   "./",
   "index.html",

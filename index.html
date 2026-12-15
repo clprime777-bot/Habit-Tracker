@@ -147,6 +147,8 @@ input[type=checkbox]:checked::after { opacity: 1; }
 .tbtn:hover { text-decoration: underline; }
 .tasks li.c .tbtn { grid-column: 1 / -1; }
 .rp { color: var(--ink2); font-size: 12px; margin-left: 4px; }
+.nt { color: var(--ink2); font-size: 12px; margin-left: 4px; }
+textarea.in { resize: vertical; min-height: 88px; line-height: 1.4; }
 .cn { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
 .stp { display: inline-flex; align-items: center; gap: 4px; }
 .sb { width: 26px; height: 26px; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: 600 15px/1 var(--font-d); cursor: pointer; border-radius: 2px; padding: 0; }
@@ -401,7 +403,7 @@ label.btn { display: inline-block; }
     o.goals.forEach(function (g) { g.id = g.id || uid(); g.text = g.text || ''; g.date = g.date || ''; g.from = g.from || ''; });
     o.tasks.forEach(function (t) {
       t.skip = t.skip || []; t.target = t.target || 0; t.end = t.end || null; t.type = t.type === 'count' ? 'count' : 'check';
-      t.tm = timeOk(t.tm) ? t.tm : ''; t.te = timeOk(t.te) ? t.te : ''; t.unit = String(t.unit || '').slice(0, 16);
+      t.tm = timeOk(t.tm) ? t.tm : ''; t.te = timeOk(t.te) ? t.te : ''; t.unit = String(t.unit || '').slice(0, 16); t.note = String(t.note || '').slice(0, 2000);
       t.rec = t.rec || { k: 'none' }; t.rec.n = t.rec.n || 1; t.rec.days = t.rec.days || [];
     });
     return o;
@@ -732,6 +734,7 @@ label.btn { display: inline-block; }
       var s = st[i];
       var items = tasksOn(d).map(function (x) {
         var dn = complete(x, d), name = esc(x.t), rp = x.rec.k !== 'none' ? '<span class="rp" title="Se répète" aria-hidden="true">↻</span>' : '';
+        if (x.note) rp += '<span class="nt" title="Contient des notes" aria-hidden="true">✎</span>';
         var tl = timeLabel(x), tmh = tl ? '<span class="tm">' + tl + '</span>' : '';
         var open = '<button class="tbtn" data-act="open" data-id="' + x.id + '" data-date="' + d + '" aria-label="' + (tl ? tl + ' ' : '') + name + ', ouvrir les détails">' + tmh + name + rp + '</button>';
         if (x.type === 'count') {
@@ -869,6 +872,7 @@ label.btn { display: inline-block; }
       '<option value="none">Une seule fois</option><option value="day">Chaque jour</option><option value="week">Chaque semaine</option><option value="month">Chaque mois</option><option value="days">Certains jours de la semaine</option></select></div>' +
       '<div class="fld" id="w-n" hidden><label for="f-n">Intervalle</label><div class="inl">Toutes les <input class="in nn" id="f-n" type="number" min="1" max="99" value="1"> <span id="f-unit"></span></div></div>' +
       '<div class="fld" id="w-days" hidden><span class="lb">Jours</span><div class="chips">' + chips + '</div></div>' +
+      '<div class="fld"><label for="f-note">Notes (facultatif)</label><textarea class="in" id="f-note" maxlength="2000" rows="3" placeholder="Détails, liste, lien…"></textarea></div>' +
       '<p class="err" id="f-err" role="alert"></p>' +
       '<div class="acts"><button class="btn" type="submit">Ajouter</button><button class="btn alt" type="button" data-act="close">Annuler</button></div></form>';
   }
@@ -914,6 +918,7 @@ label.btn { display: inline-block; }
     h += '<p class="meta" id="m-meta">' + esc(metaText(t, d)) + '</p>';
     h += '<div class="fld"><label for="d-name">Nom</label><input class="in" id="d-name" maxlength="120" value="' + esc(t.t) + '"></div>';
     h += '<div class="fld"><span class="lb">Horaire (facultatif)</span><div class="inl"><input class="in tt" id="d-tm" type="time" value="' + esc(t.tm) + '" aria-label="Heure de début"> <span>à</span> <input class="in tt" id="d-te" type="time" value="' + esc(t.te) + '" aria-label="Heure de fin"></div><p class="pl">Si la fin est avant le début, la tâche se termine le lendemain (ex. 21:30 à 06:00).</p></div>';
+    h += '<div class="fld"><label for="d-note">Notes</label><textarea class="in" id="d-note" maxlength="2000" rows="4" placeholder="Détails, liste, lien…">' + esc(t.note || '') + '</textarea></div>';
     if (isC) {
       var at = ' data-id="' + t.id + '" data-date="' + d + '"';
       h += '<div class="fld"><span class="lb">Compte du ' + fmt(d) + (t.unit ? ' (' + esc(t.unit) + ')' : '') + '</span><div class="stp big">' +
@@ -985,7 +990,7 @@ label.btn { display: inline-block; }
     var n = Math.max(1, Math.min(99, parseInt($('#f-n').value, 10) || 1));
     var tm = timeOk($('#f-tm').value) ? $('#f-tm').value : '', te = timeOk($('#f-te').value) ? $('#f-te').value : '';
     if (!tm || !te || toMin(te) === toMin(tm)) te = '';
-    state.tasks.push({ id: uid(), t: name, type: type, target: target, start: start, end: null, skip: [], tm: tm, te: te, unit: unit,
+    state.tasks.push({ id: uid(), t: name, type: type, target: target, start: start, end: null, skip: [], tm: tm, te: te, unit: unit, note: $('#f-note').value.trim().slice(0, 2000),
       rec: { k: rk, n: (rk === 'day' || rk === 'week' || rk === 'month') ? n : 1, days: rk === 'days' ? days : [] } });
     weekStart = mondayOf(parse(start));
     modal = null; touch(); renderModal(); renderAll();
@@ -1009,6 +1014,9 @@ label.btn { display: inline-block; }
     if (id === 'd-name') {
       var v = t.value.trim();
       if (v) { task.t = v; $('#m-title').textContent = v; touch(); renderBody(); } else { t.value = task.t; }
+    } else if (id === 'd-note') {
+      task.note = t.value.trim().slice(0, 2000);
+      touch(); renderBody();
     } else if (id === 'd-target') {
       task.target = Math.max(0, parseInt(t.value, 10) || 0);
       touch(); renderBody(); renderModal('#d-target');
