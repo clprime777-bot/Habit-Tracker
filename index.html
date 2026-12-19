@@ -385,11 +385,12 @@ label.btn { display: inline-block; }
   }
 
   /* ---------- données ---------- */
-  function emptyState() { return { v: 2, example: false, tasks: [], done: {}, counts: {}, goals: [] }; }
+  function emptyState() { return { v: 2, example: false, tasks: [], done: {}, counts: {}, notes: {}, goals: [] }; }
 
   function normalize(o) {
     o.v = 2; o.example = !!o.example;
     o.tasks = o.tasks || []; o.done = o.done || {}; o.counts = o.counts || {};
+    o.notes = (o.notes && typeof o.notes === 'object') ? o.notes : {};
     if (!Array.isArray(o.goals)) {
       var oldg = o.goal || null, list = [];
       if (oldg && (oldg.text || oldg.date)) list.push({ id: uid(), text: oldg.text || '', date: oldg.date || '', from: oldg.from || '' });
@@ -402,9 +403,11 @@ label.btn { display: inline-block; }
     delete o.goal;
     o.goals.forEach(function (g) { g.id = g.id || uid(); g.text = g.text || ''; g.date = g.date || ''; g.from = g.from || ''; });
     o.tasks.forEach(function (t) {
-      t.skip = t.skip || []; t.target = t.target || 0; t.end = t.end || null; t.type = t.type === 'count' ? 'count' : 'check';
-      t.tm = timeOk(t.tm) ? t.tm : ''; t.te = timeOk(t.te) ? t.te : ''; t.unit = String(t.unit || '').slice(0, 16); t.note = String(t.note || '').slice(0, 2000);
+      t.skip = t.skip || []; t.target = t.target || 0; t.end = isoDate(t.end) ? t.end : null; t.type = t.type === 'count' ? 'count' : 'check';
+      t.tm = timeOk(t.tm) ? t.tm : ''; t.te = timeOk(t.te) ? t.te : ''; t.unit = String(t.unit || '').slice(0, 16);
+      t.note = String(t.note || '').slice(0, 2000);
       t.rec = t.rec || { k: 'none' }; t.rec.n = t.rec.n || 1; t.rec.days = t.rec.days || [];
+      t.rec.count = Math.max(0, Math.min(999, parseInt(t.rec.count, 10) || 0));
     });
     return o;
   }
@@ -507,10 +510,26 @@ label.btn { display: inline-block; }
   }
 
   /* ---------- tâches ---------- */
+  var lastMemo = {};
+  function lastDate(t) {
+    var r = t.rec || {}, c = r.count | 0;
+    if (c < 1 || r.k === 'none') return '';
+    var key = t.start + '|' + r.k + '|' + (r.n || 1) + '|' + (r.days || []).join(',') + '|' + c;
+    if (lastMemo[key] !== undefined) return lastMemo[key];
+    var k = 0, d = t.start, out = '', i;
+    for (i = 0; i < 60000; i++) { if (occBase(t, d)) { k++; if (k >= c) { out = d; break; } } d = addDays(d, 1); }
+    lastMemo[key] = out; return out;
+  }
   function occurs(t, d) {
     if (d < t.start) return false;
     if (t.end && d > t.end) return false;
     if (t.skip && t.skip.indexOf(d) >= 0) return false;
+    var le = lastDate(t);
+    if (le && d > le) return false;
+    return occBase(t, d);
+  }
+  function occBase(t, d) {
+    if (d < t.start) return false;
     var r = t.rec || { k: 'none' }, n = Math.max(1, r.n || 1), diff = dnum(d) - dnum(t.start);
     switch (r.k) {
       case 'none': return d === t.start;
@@ -525,6 +544,14 @@ label.btn { display: inline-block; }
     return false;
   }
   function recText(t) {
+    var s = recBase(t);
+    if (t.rec.k !== 'none') {
+      if (t.rec.count > 0) s += ' · ' + t.rec.count + ' fois';
+      if (t.end) s += ' · jusqu’au ' + fmt(t.end);
+    }
+    return s;
+  }
+  function recBase(t) {
     var r = t.rec, n = r.n || 1;
     if (r.k === 'none') return 'Une seule fois';
     if (r.k === 'days') return 'Chaque semaine : ' + (r.days || []).map(function (i) { return SHORT[i]; }).join(', ');
@@ -538,6 +565,14 @@ label.btn { display: inline-block; }
       var x = startMin(a), y = startMin(b);
       return (x < 0 ? 99999 : x) - (y < 0 ? 99999 : y);
     });
+  }
+  function getNote(id, d) { var m = state.notes && state.notes[id]; return (m && m[d]) || ''; }
+  function setNote(id, d, txt) {
+    txt = String(txt || '').trim().slice(0, 2000);
+    state.notes = state.notes || {};
+    var m = state.notes[id] = state.notes[id] || {};
+    if (txt) m[d] = txt; else delete m[d];
+    if (!Object.keys(m).length) delete state.notes[id];
   }
   function getCount(id, d) { var m = state.counts[id]; return (m && m[d]) || 0; }
   function setCount(id, d, n) {
@@ -556,7 +591,7 @@ label.btn { display: inline-block; }
   }
   function removeTask(id) {
     state.tasks = state.tasks.filter(function (t) { return t.id !== id; });
-    delete state.done[id]; delete state.counts[id];
+    delete state.done[id]; delete state.counts[id]; if (state.notes) delete state.notes[id];
   }
   function weekDays() { var a = []; for (var i = 0; i < 7; i++) a.push(addDays(weekStart, i)); return a; }
   function dayStats(date) {
@@ -734,7 +769,7 @@ label.btn { display: inline-block; }
       var s = st[i];
       var items = tasksOn(d).map(function (x) {
         var dn = complete(x, d), name = esc(x.t), rp = x.rec.k !== 'none' ? '<span class="rp" title="Se répète" aria-hidden="true">↻</span>' : '';
-        if (x.note) rp += '<span class="nt" title="Contient des notes" aria-hidden="true">✎</span>';
+        if (x.note || getNote(x.id, d)) rp += '<span class="nt" title="Contient des notes" aria-hidden="true">✎</span>';
         var tl = timeLabel(x), tmh = tl ? '<span class="tm">' + tl + '</span>' : '';
         var open = '<button class="tbtn" data-act="open" data-id="' + x.id + '" data-date="' + d + '" aria-label="' + (tl ? tl + ' ' : '') + name + ', ouvrir les détails">' + tmh + name + rp + '</button>';
         if (x.type === 'count') {
@@ -872,7 +907,9 @@ label.btn { display: inline-block; }
       '<option value="none">Une seule fois</option><option value="day">Chaque jour</option><option value="week">Chaque semaine</option><option value="month">Chaque mois</option><option value="days">Certains jours de la semaine</option></select></div>' +
       '<div class="fld" id="w-n" hidden><label for="f-n">Intervalle</label><div class="inl">Toutes les <input class="in nn" id="f-n" type="number" min="1" max="99" value="1"> <span id="f-unit"></span></div></div>' +
       '<div class="fld" id="w-days" hidden><span class="lb">Jours</span><div class="chips">' + chips + '</div></div>' +
-      '<div class="fld"><label for="f-note">Notes (facultatif)</label><textarea class="in" id="f-note" maxlength="2000" rows="3" placeholder="Détails, liste, lien…"></textarea></div>' +
+      '<div class="fld" id="w-end" hidden><label for="f-end">Date de fin (facultative)</label><input class="in" id="f-end" type="date"><p class="pl">Si rien n’est indiqué, la tâche se répète sans fin.</p></div>' +
+      '<div class="fld" id="w-rc" hidden><label for="f-rcount">Nombre de répétitions (facultatif)</label><input class="in nn" id="f-rcount" type="number" min="1" max="999" inputmode="numeric" placeholder="Ex. 10"><p class="pl">Nombre total d’occurrences, la première comprise. Avec une date de fin, la première limite atteinte arrête la série.</p></div>' +
+      '<div class="fld"><label for="f-note">Notes (facultatif)</label><textarea class="in" id="f-note" maxlength="2000" rows="3" placeholder="Détails, liste, lien…"></textarea><p class="pl" id="w-nh" hidden>Cette note s’affiche sur toutes les répétitions. Pour une note propre à un seul jour, ouvre la tâche ce jour-là.</p></div>' +
       '<p class="err" id="f-err" role="alert"></p>' +
       '<div class="acts"><button class="btn" type="submit">Ajouter</button><button class="btn alt" type="button" data-act="close">Annuler</button></div></form>';
   }
@@ -907,6 +944,9 @@ label.btn { display: inline-block; }
     $('#w-unit').hidden = ty.value !== 'count';
     $('#w-n').hidden = !(rc.value === 'day' || rc.value === 'week' || rc.value === 'month');
     $('#w-days').hidden = rc.value !== 'days';
+    $('#w-end').hidden = rc.value === 'none';
+    $('#w-rc').hidden = rc.value === 'none';
+    $('#w-nh').hidden = rc.value === 'none';
     $('#f-unit').textContent = { day: 'jour(s)', week: 'semaine(s)', month: 'mois' }[rc.value] || '';
   }
 
@@ -918,7 +958,10 @@ label.btn { display: inline-block; }
     h += '<p class="meta" id="m-meta">' + esc(metaText(t, d)) + '</p>';
     h += '<div class="fld"><label for="d-name">Nom</label><input class="in" id="d-name" maxlength="120" value="' + esc(t.t) + '"></div>';
     h += '<div class="fld"><span class="lb">Horaire (facultatif)</span><div class="inl"><input class="in tt" id="d-tm" type="time" value="' + esc(t.tm) + '" aria-label="Heure de début"> <span>à</span> <input class="in tt" id="d-te" type="time" value="' + esc(t.te) + '" aria-label="Heure de fin"></div><p class="pl">Si la fin est avant le début, la tâche se termine le lendemain (ex. 21:30 à 06:00).</p></div>';
-    h += '<div class="fld"><label for="d-note">Notes</label><textarea class="in" id="d-note" maxlength="2000" rows="4" placeholder="Détails, liste, lien…">' + esc(t.note || '') + '</textarea></div>';
+    if (rec) h += '<div class="fld"><label for="d-end">Date de fin (facultative)</label><input class="in" id="d-end" type="date" value="' + esc(t.end || '') + '"><p class="pl">Si rien n’est indiqué, la tâche se répète sans fin.</p></div>' +
+      '<div class="fld"><label for="d-rcount">Nombre de répétitions (facultatif)</label><input class="in nn" id="d-rcount" type="number" min="1" max="999" inputmode="numeric" value="' + (t.rec.count || '') + '"><p class="pl">Nombre total d’occurrences, la première comprise.</p></div><p class="err" id="d-err" role="alert"></p>';
+    h += '<div class="fld"><label for="d-gnote">' + (rec ? 'Note de la tâche (toutes les répétitions)' : 'Notes') + '</label><textarea class="in" id="d-gnote" maxlength="2000" rows="3" placeholder="Détails, liste, lien…">' + esc(t.note || '') + '</textarea></div>';
+    if (rec) h += '<div class="fld"><label for="d-note">Note du ' + fmt(d) + ' (ce jour seulement)</label><textarea class="in" id="d-note" maxlength="2000" rows="3" placeholder="Visible uniquement le ' + fmt(d) + '">' + esc(getNote(t.id, d)) + '</textarea></div>';
     if (isC) {
       var at = ' data-id="' + t.id + '" data-date="' + d + '"';
       h += '<div class="fld"><span class="lb">Compte du ' + fmt(d) + (t.unit ? ' (' + esc(t.unit) + ')' : '') + '</span><div class="stp big">' +
@@ -988,10 +1031,15 @@ label.btn { display: inline-block; }
     document.querySelectorAll('[data-dow]').forEach(function (c) { if (c.checked) days.push(+c.getAttribute('data-dow')); });
     if (rk === 'days' && !days.length) days = [wd(start)];
     var n = Math.max(1, Math.min(99, parseInt($('#f-n').value, 10) || 1));
+    var endD = isoDate($('#f-end').value) ? $('#f-end').value : null;
+    var rcnt = Math.max(0, Math.min(999, parseInt($('#f-rcount').value, 10) || 0));
+    if (rk === 'none') { endD = null; rcnt = 0; }
+    if (endD && endD < start) { $('#f-err').textContent = 'La date de fin doit être après la date de début.'; $('#f-end').focus(); return; }
     var tm = timeOk($('#f-tm').value) ? $('#f-tm').value : '', te = timeOk($('#f-te').value) ? $('#f-te').value : '';
     if (!tm || !te || toMin(te) === toMin(tm)) te = '';
-    state.tasks.push({ id: uid(), t: name, type: type, target: target, start: start, end: null, skip: [], tm: tm, te: te, unit: unit, note: $('#f-note').value.trim().slice(0, 2000),
-      rec: { k: rk, n: (rk === 'day' || rk === 'week' || rk === 'month') ? n : 1, days: rk === 'days' ? days : [] } });
+    var nt = { id: uid(), t: name, type: type, target: target, start: start, end: endD, skip: [], tm: tm, te: te, unit: unit, note: $('#f-note').value.trim().slice(0, 2000),
+      rec: { k: rk, n: (rk === 'day' || rk === 'week' || rk === 'month') ? n : 1, days: rk === 'days' ? days : [], count: rcnt } };
+    state.tasks.push(nt);
     weekStart = mondayOf(parse(start));
     modal = null; touch(); renderModal(); renderAll();
   });
@@ -1014,8 +1062,18 @@ label.btn { display: inline-block; }
     if (id === 'd-name') {
       var v = t.value.trim();
       if (v) { task.t = v; $('#m-title').textContent = v; touch(); renderBody(); } else { t.value = task.t; }
-    } else if (id === 'd-note') {
+    } else if (id === 'd-gnote') {
       task.note = t.value.trim().slice(0, 2000);
+      touch(); renderBody();
+    } else if (id === 'd-note') {
+      setNote(task.id, modal.date, t.value);
+      touch(); renderBody();
+    } else if (id === 'd-end' || id === 'd-rcount') {
+      var ev = $('#d-end').value, nv = Math.max(0, Math.min(999, parseInt($('#d-rcount').value, 10) || 0)), er = $('#d-err');
+      if (isoDate(ev) && ev < task.start) { er.textContent = 'La date de fin doit être après le début de la série (' + fmt(task.start) + ').'; $('#d-end').value = task.end || ''; return; }
+      er.textContent = '';
+      task.end = isoDate(ev) ? ev : null; task.rec.count = nv;
+      $('#m-meta').textContent = metaText(task, modal.date);
       touch(); renderBody();
     } else if (id === 'd-target') {
       task.target = Math.max(0, parseInt(t.value, 10) || 0);
@@ -1106,7 +1164,7 @@ label.btn { display: inline-block; }
       if (re) re.focus();
     } else if (act === 'del-day') {
       var t1 = findTask(modal.id);
-      t1.skip.push(modal.date); setDone(t1.id, modal.date, false); setCount(t1.id, modal.date, 0);
+      t1.skip.push(modal.date); setDone(t1.id, modal.date, false); setCount(t1.id, modal.date, 0); setNote(t1.id, modal.date, '');
       touch(); renderBody(); closeModal();
     } else if (act === 'stop') {
       var t2 = findTask(modal.id);
